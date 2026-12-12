@@ -1,5 +1,6 @@
 @startuml actividad3_clases_pedidos
 title Microservicio de Pedidos - Diagrama de Clases
+scale max 4000 width
 skinparam classAttributeIconSize 0
 skinparam shadowing false
 skinparam defaultFontName Arial
