@@ -76,26 +76,4 @@ MQ ..> PROJ : eventos de Pedido
 PROJ --> DBPR
 PQRY --> DBPR
 NOT --> MAIL
-
-note bottom of GW
-  Único punto de entrada para Web y App Móvil.
-  Valida el token, enruta a cada servicio
-  y agrega respuestas de varios servicios.
-end note
-
-note bottom of CB
-  Tras 3 fallos seguidos se abre y responde
-  con fallback: el pedido queda PENDIENTE.
-  Pasado el tiempo de espera pasa a SEMI_ABIERTO.
-end note
-
-note bottom of MQ
-  Los servicios no se llaman entre sí para avisar:
-  publican eventos y cada suscriptor reacciona.
-end note
-
-note bottom of PROJ
-  CQRS: actualiza el modelo de lectura
-  a partir de los eventos de Pedido.
-end note
 @enduml
