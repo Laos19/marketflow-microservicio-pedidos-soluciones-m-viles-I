@@ -1,0 +1,194 @@
+@startuml actividad3_clases_pedidos
+title Microservicio de Pedidos - Diagrama de Clases
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam packageStyle rectangle
+hide empty members
+
+package "presentation" {
+  class PedidoController {
+    - crearPedido : CrearPedidoUseCase
+    - pagarPedido : PagarPedidoUseCase
+    + crear(comando : CrearPedidoCommand) : Respuesta
+    + pagar(pedidoId : String) : Respuesta
+  }
+  class Respuesta <<record>> {
+    + codigo : int
+    + mensaje : String
+  }
+}
+
+package "application" {
+  class CrearPedidoUseCase {
+    - repositorio : PedidoRepository
+    - publicador : PublicadorEventosPort
+    - tarifasEnvio : List<TarifaEnvioStrategy>
+    + ejecutar(comando : CrearPedidoCommand) : Pedido
+  }
+  class PagarPedidoUseCase {
+    - repositorio : PedidoRepository
+    - pasarelaPago : PasarelaPagoPort
+    - publicador : PublicadorEventosPort
+    + ejecutar(pedidoId : String) : ResultadoPago
+  }
+  class CrearPedidoCommand <<record>> {
+    + clienteId : String
+    + direccion : String
+    + distrito : String
+    + ciudad : String
+    + items : List<ItemPedidoCommand>
+    + tipoEnvio : TipoEnvio
+  }
+  class ItemPedidoCommand <<record>> {
+    + productoId : String
+    + nombreProducto : String
+    + precioUnitario : String
+    + cantidad : int
+  }
+  interface PasarelaPagoPort <<port>> {
+    + cobrar(pedidoId : String, monto : Dinero) : ResultadoPago
+  }
+  interface PublicadorEventosPort <<port>> {
+    + publicar(evento : String, pedidoId : String) : void
+  }
+  enum ResultadoPago {
+    APROBADO
+    RECHAZADO
+    NO_DISPONIBLE
+  }
+}
+
+package "domain" {
+  class Pedido <<Aggregate Root>> {
+    - id : String
+    - clienteId : String
+    - direccion : DireccionEntrega
+    - lineas : List<LineaPedido>
+    - costoEnvio : Dinero
+    - estado : EstadoPedido
+    + {static} builder() : Builder
+    + subtotal() : Dinero
+    + total() : Dinero
+    + verificarPendienteDePago() : void
+    + confirmar() : void
+    + cancelar() : void
+    + marcarEnviado() : void
+  }
+  class "Pedido.Builder" as PedidoBuilder <<Builder>> {
+    + cliente(clienteId : String) : Builder
+    + direccion(direccion : DireccionEntrega) : Builder
+    + envio(tarifa : TarifaEnvioStrategy) : Builder
+    + agregarLinea(linea : LineaPedido) : Builder
+    + build() : Pedido
+  }
+  class LineaPedido <<Value Object>> {
+    + productoId : String
+    + nombreProducto : String
+    + precioUnitario : Dinero
+    + cantidad : int
+    + subtotal() : Dinero
+  }
+  class Dinero <<Value Object>> {
+    + monto : BigDecimal
+    + moneda : String
+    + {static} soles(monto : String) : Dinero
+    + sumar(otro : Dinero) : Dinero
+    + multiplicar(cantidad : int) : Dinero
+    + esMayorOIgualQue(otro : Dinero) : boolean
+  }
+  class DireccionEntrega <<Value Object>> {
+    + direccion : String
+    + distrito : String
+    + ciudad : String
+  }
+  enum EstadoPedido {
+    PENDIENTE
+    CONFIRMADO
+    CANCELADO
+    ENVIADO
+  }
+  enum TipoEnvio {
+    ESTANDAR
+    EXPRESS
+  }
+  interface TarifaEnvioStrategy <<Strategy>> {
+    + tipo() : TipoEnvio
+    + calcular(subtotal : Dinero) : Dinero
+  }
+  class EnvioEstandar
+  class EnvioExpress
+  interface PedidoRepository <<Repository>> {
+    + guardar(pedido : Pedido) : void
+    + buscarPorId(id : String) : Optional<Pedido>
+  }
+  class DominioException
+}
+
+package "infrastructure" {
+  class InMemoryPedidoRepository {
+    - pedidos : Map<String, Pedido>
+  }
+  class PasarelaPagoAdapter <<Adapter>> {
+    - cliente : ClientePagosExterno
+    + cobrar(pedidoId : String, monto : Dinero) : ResultadoPago
+  }
+  class ClientePagosExterno <<API externa>> {
+    + charge(amountInCents : long, currency : String, reference : String) : String
+  }
+  class PasarelaPagoConCircuitBreaker <<Decorator>> {
+    - pasarela : PasarelaPagoPort
+    - circuitBreaker : CircuitBreaker
+    + cobrar(pedidoId : String, monto : Dinero) : ResultadoPago
+  }
+  class CircuitBreaker {
+    - umbralFallos : int
+    - tiempoEspera : Duration
+    - estado : EstadoCircuito
+    - fallosConsecutivos : int
+    + ejecutar(accion : Supplier<T>, fallback : Supplier<T>) : T
+  }
+  enum EstadoCircuito {
+    CERRADO
+    ABIERTO
+    SEMI_ABIERTO
+  }
+  class ConsolaPublicadorEventos
+}
+
+PedidoController --> CrearPedidoUseCase
+PedidoController --> PagarPedidoUseCase
+PedidoController ..> Respuesta
+
+CrearPedidoUseCase ..> CrearPedidoCommand
+CrearPedidoCommand *-- ItemPedidoCommand
+CrearPedidoUseCase --> PedidoRepository
+CrearPedidoUseCase --> PublicadorEventosPort
+CrearPedidoUseCase --> TarifaEnvioStrategy
+CrearPedidoUseCase ..> PedidoBuilder
+
+PagarPedidoUseCase --> PedidoRepository
+PagarPedidoUseCase --> PasarelaPagoPort
+PagarPedidoUseCase --> PublicadorEventosPort
+PasarelaPagoPort ..> ResultadoPago
+
+PedidoBuilder ..> Pedido : <<create>>
+Pedido *-- "1..*" LineaPedido
+Pedido *-- DireccionEntrega
+Pedido *-- Dinero
+Pedido --> EstadoPedido
+Pedido ..> TarifaEnvioStrategy
+Pedido ..> DominioException
+LineaPedido *-- Dinero
+EnvioEstandar ..|> TarifaEnvioStrategy
+EnvioExpress ..|> TarifaEnvioStrategy
+
+InMemoryPedidoRepository ..|> PedidoRepository
+PasarelaPagoAdapter ..|> PasarelaPagoPort
+PasarelaPagoAdapter --> ClientePagosExterno
+PasarelaPagoConCircuitBreaker ..|> PasarelaPagoPort
+PasarelaPagoConCircuitBreaker --> PasarelaPagoPort
+PasarelaPagoConCircuitBreaker --> CircuitBreaker
+CircuitBreaker --> EstadoCircuito
+ConsolaPublicadorEventos ..|> PublicadorEventosPort
+@enduml

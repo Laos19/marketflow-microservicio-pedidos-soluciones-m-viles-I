@@ -1,0 +1,101 @@
+@startuml actividad2_arquitectura
+title MarketFlow - Arquitectura de Microservicios
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam packageStyle rectangle
+left to right direction
+
+actor "Cliente Web (SPA)" as Web
+actor "Cliente App Móvil" as App
+
+component "API Gateway\n--\nEnrutamiento\nAutenticación (JWT)\nAgregación de respuestas" as GW
+
+package "Microservicio de Catálogo" {
+  component "Catálogo API" as CAT
+  database "BD Catálogo" as DBCAT
+}
+
+package "Microservicio de Pedidos (CQRS)" {
+  component "Pedidos - Comandos\n(escritura)" as PCMD
+  component "Circuit Breaker" as CB
+  component "Proyector de lectura" as PROJ
+  component "Pedidos - Consultas\n(lectura)" as PQRY
+  database "BD Pedidos\nescritura" as DBPW
+  database "BD Pedidos\nlectura" as DBPR
+}
+
+package "Microservicio de Inventario" {
+  component "Inventario API" as INV
+  database "BD Inventario" as DBINV
+}
+
+package "Microservicio de Facturación/Pagos" {
+  component "Pagos API" as PAY
+  component "Adaptador de pasarela" as ADP
+  database "BD Facturación" as DBPAY
+}
+
+package "Microservicio de Notificaciones" {
+  component "Notificaciones" as NOT
+  database "BD Notificaciones" as DBNOT
+}
+
+queue "Broker de mensajería\n(Publish-Subscribe)" as MQ
+cloud "Pasarela de pagos externa" as EXT
+cloud "Proveedor de correo / push" as MAIL
+
+Web --> GW : HTTPS
+App --> GW : HTTPS
+
+GW --> CAT : GET /productos
+GW --> PCMD : POST /pedidos\nPATCH /pedidos/{id}/cancelar
+GW --> PQRY : GET /pedidos/{id}\nGET /pedidos/historial
+GW --> INV : GET /inventario/{productoId}
+GW --> PAY : GET /facturas/{pedidoId}
+
+CAT --> DBCAT
+INV --> DBINV
+PAY --> DBPAY
+NOT --> DBNOT
+
+PCMD --> DBPW
+PCMD --> CB
+CB --> PAY : POST /pagos (REST)
+PAY --> ADP
+ADP --> EXT
+
+PCMD ..> MQ : publica PedidoCreado,\nPedidoConfirmado, PedidoCancelado
+INV ..> MQ : publica StockReservado,\nStockInsuficiente
+MQ ..> INV : PedidoCreado, PedidoCancelado
+MQ ..> PCMD : StockReservado, StockInsuficiente
+MQ ..> PAY : PedidoConfirmado
+MQ ..> NOT : PedidoConfirmado, PedidoCancelado
+MQ ..> PROJ : eventos de Pedido
+
+PROJ --> DBPR
+PQRY --> DBPR
+NOT --> MAIL
+
+note bottom of GW
+  Único punto de entrada para Web y App Móvil.
+  Valida el token, enruta a cada servicio
+  y agrega respuestas de varios servicios.
+end note
+
+note bottom of CB
+  Tras 3 fallos seguidos se abre y responde
+  con fallback: el pedido queda PENDIENTE.
+  Pasado el tiempo de espera pasa a SEMI_ABIERTO.
+end note
+
+note bottom of MQ
+  Los servicios no se llaman entre sí para avisar:
+  publican eventos y cada suscriptor reacciona.
+end note
+
+note bottom of PROJ
+  CQRS: actualiza el modelo de lectura
+  a partir de los eventos de Pedido.
+end note
+@enduml
